@@ -146,7 +146,7 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
       <a href="#how">原理</a>
       <a href="#dev">开发</a>
       <a href="#install">安装</a>
-      <a class="btn btn-ghost btn-star" href="https://github.com/VVCY/paperpage-site" target="_blank" rel="noopener"><span aria-hidden="true">★</span> Star</a>
+      <a class="btn btn-ghost btn-star" href="https://github.com/VVCY/paperpage-site" target="_blank" rel="noopener"><span aria-hidden="true">★</span> <span class="star-count">Star</span></a>
       <a class="btn btn-primary" href="#install">获取脚本</a>
     </nav>
   </div>
@@ -307,6 +307,16 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
     try { document.execCommand('copy'); done(); } catch (e) { alert('复制失败，请手动选中文字复制'); }
     document.body.removeChild(ta);
   }
+})();
+(function () {
+  var el = document.querySelector('.star-count');
+  if (!el || !window.fetch) return;
+  fetch('https://api.github.com/repos/VVCY/paperpage-site', { cache: 'no-store' })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (d && typeof d.stargazers_count === 'number') el.textContent = String(d.stargazers_count);
+    })
+    .catch(function () {});
 })();
 </script>
 </body>
