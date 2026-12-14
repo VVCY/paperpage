@@ -4,7 +4,7 @@
 
 给任意网页，换一个好用的刷题界面。题干、选项、判分、解析、题号导航同屏，草稿也能随手演算。换网站只需换一个适配器，框架一行不用改。
 
-官网：<https://vvcy.github.io/paperpage-site/>
+官网：<https://vvcy.github.io/paperpage/>
 
 ## 功能
 
@@ -37,7 +37,7 @@
 
 不用读接口文档。把指令文件放进项目，把下面这句话交给任意 AI 编程助手即可：
 
-> 帮我用 PaperPage 框架写一个【目标网址】的适配器：先阅读 https://github.com/VVCY/paperpage-site 仓库里的 AGENTS.md（直链：https://raw.githubusercontent.com/VVCY/paperpage-site/main/AGENTS.md），严格按其中的注册契约、content() 字段、api 与 onPick 规范生成 .user.js；打开该页读取可见 DOM 定位选择器，完成后自检并说明结果。
+> 帮我用 PaperPage 框架写一个【目标网址】的适配器：先阅读 https://github.com/VVCY/paperpage 仓库里的 AGENTS.md（直链：https://raw.githubusercontent.com/VVCY/paperpage/main/AGENTS.md），严格按其中的注册契约、content() 字段、api 与 onPick 规范生成 .user.js；打开该页读取可见 DOM 定位选择器，完成后自检并说明结果。
 
 步骤：
 

@@ -146,7 +146,7 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
       <a href="#how">原理</a>
       <a href="#dev">开发</a>
       <a href="#install">安装</a>
-      <a class="btn btn-ghost btn-star" href="https://github.com/VVCY/paperpage-site" target="_blank" rel="noopener"><span aria-hidden="true">★</span> <span class="star-count">Star</span></a>
+      <a class="btn btn-ghost btn-star" href="https://github.com/VVCY/paperpage" target="_blank" rel="noopener"><span aria-hidden="true">★</span> <span class="star-count">Star</span></a>
       <a class="btn btn-primary" href="#install">获取脚本</a>
     </nav>
   </div>
@@ -214,7 +214,7 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
 
       <div class="aicard">
         <div class="aicard-tag">一句话提示词 · 点按钮复制</div>
-        <div class="aiprompt" id="aiPrompt">帮我用 PaperPage 框架写一个【目标网址】的适配器：先阅读 https://github.com/VVCY/paperpage-site 仓库里的 AGENTS.md（直链：https://raw.githubusercontent.com/VVCY/paperpage-site/main/AGENTS.md），严格按其中的注册契约、content() 字段、api 与 onPick 规范生成 .user.js；打开该页读取可见 DOM 定位选择器，完成后自检并说明结果。</div>
+        <div class="aiprompt" id="aiPrompt">帮我用 PaperPage 框架写一个【目标网址】的适配器：先阅读 https://github.com/VVCY/paperpage 仓库里的 AGENTS.md（直链：https://raw.githubusercontent.com/VVCY/paperpage/main/AGENTS.md），严格按其中的注册契约、content() 字段、api 与 onPick 规范生成 .user.js；打开该页读取可见 DOM 定位选择器，完成后自检并说明结果。</div>
         <button class="btn btn-primary" id="copyPrompt" type="button">复制这句话</button>
       </div>
 
@@ -247,7 +247,7 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
         <div class="install"><h3>安装框架脚本</h3><p>在 <a href="https://scriptcat.org/zh-CN/script-show-page/9616" target="_blank" rel="noopener" style="color:var(--violet)">脚本猫安装 PaperPage</a>，页面右下角出现 <code>PaperPage</code> 入口胶囊。</p></div>
         <div class="install"><h3>安装适配器</h3><p>在目标做题页安装对应适配器脚本，点入口展开工作台即可看到题目。没有适配器时只显示提示，不显示任何示例题。</p></div>
       </div>
-      <p style="text-align:center;color:#9aa3b2;font-size:12px;margin-top:18px">框架脚本：<a href="https://scriptcat.org/zh-CN/script-show-page/9616" target="_blank" rel="noopener" style="color:var(--violet)">scriptcat.org/zh-CN/script-show-page/9616</a><br>适配器开发指令：<a href="AGENTS.md" download style="color:var(--violet)">AGENTS.md</a> · 本项目源码：<a href="https://github.com/VVCY/paperpage-site" target="_blank" rel="noopener" style="color:var(--violet)">github.com/VVCY/paperpage-site</a></p>
+      <p style="text-align:center;color:#9aa3b2;font-size:12px;margin-top:18px">框架脚本：<a href="https://scriptcat.org/zh-CN/script-show-page/9616" target="_blank" rel="noopener" style="color:var(--violet)">scriptcat.org/zh-CN/script-show-page/9616</a><br>适配器开发指令：<a href="AGENTS.md" download style="color:var(--violet)">AGENTS.md</a> · 本项目源码：<a href="https://github.com/VVCY/paperpage" target="_blank" rel="noopener" style="color:var(--violet)">github.com/VVCY/paperpage</a></p>
     </section>
 
     <section id="disclaimer" class="disclaimer">
@@ -311,7 +311,7 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
 (function () {
   var el = document.querySelector('.star-count');
   if (!el || !window.fetch) return;
-  fetch('https://api.github.com/repos/VVCY/paperpage-site', { cache: 'no-store' })
+  fetch('https://api.github.com/repos/VVCY/paperpage', { cache: 'no-store' })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (d) {
       if (d && typeof d.stargazers_count === 'number') el.textContent = String(d.stargazers_count);
