@@ -161,6 +161,7 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
       <div class="hero-btns">
         <a class="btn btn-primary" href="#install">获取脚本 →</a>
         <a class="btn btn-ghost" href="#how">它怎么工作</a>
+        <a class="btn btn-ghost" href="https://v.douyin.com/7s44AAAKTO0/" target="_blank" rel="noopener">视频教程</a>
       </div>
     </section>
 
@@ -215,7 +216,7 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
       <div class="aicard">
         <div class="aicard-tag">一句话提示词 · 点按钮复制</div>
         <div class="aiprompt" id="aiPrompt">帮我用 PaperPage 框架写一个【目标网址】的适配器：先阅读 https://github.com/VVCY/paperpage 仓库里的 AGENTS.md（直链：https://raw.githubusercontent.com/VVCY/paperpage/main/AGENTS.md），严格按其中的注册契约、content() 字段、api 与 onPick 规范生成 .user.js；打开该页读取可见 DOM 定位选择器，完成后自检并说明结果。</div>
-        <button class="btn btn-primary" id="copyPrompt" type="button">复制这句话</button>
+        <button class="btn btn-primary copy-prompt" id="copyPrompt" type="button">复制这句话</button>
       </div>
 
       <div class="aisteps">
@@ -234,6 +235,20 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
           <p>想看全文直接打开或下载 <a href="AGENTS.md" download style="color:var(--violet);font-weight:700">AGENTS.md</a>。</p>
         </details>
       </div>
+
+      <div class="sec-head" style="margin-top:38px;margin-bottom:18px">
+        <div class="kicker">Local PDF bank</div>
+        <h2>一句话，把 PDF 题库做成离线刷题页</h2>
+        <p>把 PDF 和这句话一起发给 AI，生成单文件 HTML；内嵌框架与适配器，导到平板断网也能刷。</p>
+      </div>
+
+      <div class="aicard">
+        <div class="aicard-tag">一句话提示词 · 点按钮复制</div>
+        <div class="aiprompt" id="pdfPrompt">帮我把这个 PDF 里的题库做成平板离线刷题的单文件 HTML：先读 https://raw.githubusercontent.com/VVCY/paperpage/main/PDF-AGENTS.md ，严格按其中流程与契约执行，完成后自检并汇报。</div>
+        <button class="btn btn-primary copy-prompt" id="copyPdfPrompt" type="button">复制这句话</button>
+      </div>
+
+      <div class="note" style="max-width:860px;margin:22px auto 0">完整流程写在 <a href="PDF-AGENTS.md" download style="color:var(--violet);font-weight:700">PDF-AGENTS.md</a>：PDF 类型判定、图表裁图、答案交叉核对、内置适配器骨架与断网自测清单。</div>
     </section>
 
     <section id="install">
@@ -247,7 +262,7 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
         <div class="install"><h3>安装框架脚本</h3><p>在 <a href="https://scriptcat.org/zh-CN/script-show-page/9616" target="_blank" rel="noopener" style="color:var(--violet)">脚本猫安装 PaperPage</a>，页面右下角出现 <code>PaperPage</code> 入口胶囊。</p></div>
         <div class="install"><h3>安装适配器</h3><p>在目标做题页安装对应适配器脚本，点入口展开工作台即可看到题目。没有适配器时只显示提示，不显示任何示例题。</p></div>
       </div>
-      <p style="text-align:center;color:#9aa3b2;font-size:12px;margin-top:18px">框架脚本：<a href="https://scriptcat.org/zh-CN/script-show-page/9616" target="_blank" rel="noopener" style="color:var(--violet)">scriptcat.org/zh-CN/script-show-page/9616</a><br>适配器开发指令：<a href="AGENTS.md" download style="color:var(--violet)">AGENTS.md</a> · 本项目源码：<a href="https://github.com/VVCY/paperpage" target="_blank" rel="noopener" style="color:var(--violet)">github.com/VVCY/paperpage</a></p>
+      <p style="text-align:center;color:#9aa3b2;font-size:12px;margin-top:18px">框架脚本：<a href="https://scriptcat.org/zh-CN/script-show-page/9616" target="_blank" rel="noopener" style="color:var(--violet)">scriptcat.org/zh-CN/script-show-page/9616</a><br>适配器开发指令：<a href="AGENTS.md" download style="color:var(--violet)">AGENTS.md</a> · PDF 题库指令：<a href="PDF-AGENTS.md" download style="color:var(--violet)">PDF-AGENTS.md</a> · 本项目源码：<a href="https://github.com/VVCY/paperpage" target="_blank" rel="noopener" style="color:var(--violet)">github.com/VVCY/paperpage</a></p>
     </section>
 
     <section id="disclaimer" class="disclaimer">
@@ -287,25 +302,31 @@ footer{border-top:1px solid var(--line);padding:28px 0;color:#9aa3b2;font-size:1
 
 <script>
 (function () {
-  var btn = document.getElementById('copyPrompt');
-  if (!btn) return;
-  btn.addEventListener('click', function () {
-    var text = document.getElementById('aiPrompt').textContent.trim();
-    var done = function () {
-      var old = btn.textContent;
-      btn.textContent = '已复制 ✓';
-      setTimeout(function () { btn.textContent = old; }, 1800);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () { fallback(text, done); });
-    } else { fallback(text, done); }
-  });
   function fallback(text, done) {
     var ta = document.createElement('textarea');
     ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
     document.body.appendChild(ta); ta.select();
     try { document.execCommand('copy'); done(); } catch (e) { alert('复制失败，请手动选中文字复制'); }
     document.body.removeChild(ta);
+  }
+  var cards = document.querySelectorAll('.aicard');
+  for (var i = 0; i < cards.length; i++) {
+    (function (card) {
+      var btn = card.querySelector('.copy-prompt');
+      var textEl = card.querySelector('.aiprompt');
+      if (!btn || !textEl) return;
+      btn.addEventListener('click', function () {
+        var text = textEl.textContent.trim();
+        var done = function () {
+          var old = btn.textContent;
+          btn.textContent = '已复制 ✓';
+          setTimeout(function () { btn.textContent = old; }, 1800);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, function () { fallback(text, done); });
+        } else { fallback(text, done); }
+      });
+    })(cards[i]);
   }
 })();
 (function () {
