@@ -4,7 +4,7 @@
 
 ## 一句话提示词（用户复制这段即可）
 
-> 帮我把【PDF 文件路径】里的题库做成平板离线刷题的单文件 HTML：先读 https://raw.githubusercontent.com/VVCY/paperpage/main/PDF-AGENTS.md ，严格按其中流程与契约执行，完成后自检并汇报。
+> 帮我把这个 PDF 里的题库做成平板离线刷题的单文件 HTML：先读 https://raw.githubusercontent.com/VVCY/paperpage/main/PDF-AGENTS.md ，严格按其中流程与契约执行，完成后自检并汇报。
 
 ## 前提（先检查，别猜）
 
