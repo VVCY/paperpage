@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PaperPage
 // @namespace    https://example.invalid/pagepaper
-// @version      1.0.1
+// @version      1.0.2
 // @description  通用网页内容渲染与手写标注工具。只渲染页面已呈现的内容，不读取、不缓存、不上传任何站点数据；手写笔迹仅保存在本机浏览器。个人学习研究用途，非商业；使用者须遵守目标网站协议，风险自负。
 // @author       ycsx
 // @match        *://*/*
@@ -15,7 +15,7 @@
   if (window.__pagePaperLoaded) return;
   window.__pagePaperLoaded = true;
 
-  var VERSION = '1.0.1';
+  var VERSION = '1.0.2';
   var PAGE_ID = 'pp-page';
   var BIGPAPER_ID = 'pp-bigpaper';
   var STYLE_ID = 'pp-style';
@@ -30,6 +30,7 @@
   var BIG_KEY = 'pagepaper:bigstrokes:v3';
   var STATE_KEY = 'pagepaper:adapters:v1';
   var SETTINGS_KEY = 'pagepaper:settings:v3';
+  var RECITE_SAVE_PREFIX = 'pagepaper:recite:v1:';
 
   var COLORS = [['#000000', '黑'], ['#1e5eff', '蓝'], ['#e02020', '红']];
   var FONT_CHAIN = '"SimSun","Songti SC","STSong","Noto Serif CJK SC","Noto Serif SC",serif';
@@ -50,10 +51,12 @@
   var pluginList = null;
   var pluginPanel = null;
   var holeLayer = null;
+  var reciteBankSig = '';
 
   var DEFAULT_SETTINGS = {
     fontSize: 22, lineHeight: 1.6, cols: 'auto',
-    topAlign: 'left', toolsAlign: 'left', eraserSize: 50, bigRect: null, autoBigPaper: false
+    topAlign: 'left', toolsAlign: 'left', eraserSize: 50, bigRect: null, autoBigPaper: false,
+    reciteSave: true
   };
   var settings = loadSettings();
   var allStrokes = loadAllStrokes();
@@ -200,6 +203,284 @@
     if (k) return (q.source || 'demo') + ':' + k;
     return (q.source || 'demo') + ':' + (q.num !== undefined ? q.num : state.idx);
   }
+  /* ---------- 背题模式本地存档：按题集签名各存一档，存开关/当前题/每题作答 ---------- */
+  function reciteSig() {
+    var ids = [];
+    for (var i = 0; i < state.bank.length; i++) ids.push(qidOf(state.bank[i]));
+    if (!ids.length) return '';
+    var str = ids.join('|'), h = 2166136261;
+    for (var j = 0; j < str.length; j++) { h ^= str.charCodeAt(j); h = Math.imul(h, 16777619); }
+    return state.bank.length + '-' + (h >>> 0).toString(36);
+  }
+  function saveRecite() {
+    if (!settings.reciteSave) return;
+    var sig = reciteSig();
+    if (!sig) return;
+    try {
+      localStorage.setItem(RECITE_SAVE_PREFIX + sig, JSON.stringify({
+        v: 1, on: !!state.recite, idx: state.idx, picks: state.recitePicked, t: Date.now()
+      }));
+    } catch (e) {}
+  }
+  function loadRecite(sig) {
+    if (!settings.reciteSave || !sig) return false;
+    try {
+      var raw = localStorage.getItem(RECITE_SAVE_PREFIX + sig);
+      if (!raw) return false;
+      var d = JSON.parse(raw);
+      if (!d || typeof d !== 'object') return false;
+      var picks = (d.picks && typeof d.picks === 'object' && !Array.isArray(d.picks)) ? d.picks : {};
+      state.recitePicked = {};
+      Object.keys(picks).forEach(function (k) {
+        if (typeof picks[k] === 'string' && picks[k]) state.recitePicked[k] = picks[k];
+      });
+      state.recite = !!d.on;
+      if (typeof d.idx === 'number' && isFinite(d.idx)) {
+        state.idx = Math.max(0, Math.min(state.bank.length - 1, Math.floor(d.idx)));
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  function clearReciteSave() {
+    var sig = reciteSig();
+    if (sig) { try { localStorage.removeItem(RECITE_SAVE_PREFIX + sig); } catch (e) {} }
+    state.recitePicked = {};
+    if (state.recite) state.idx = 0;
+    saveRecite();
+  }
+  /* ---------- 答题卡导出/导入：把本轮背题选答存成 JSON，带到同一套题的新页面一键恢复 ---------- */
+  var CARD_KIND = 'pp-answer-card';
+  function buildAnswerCard() {
+    var items = [];
+    state.bank.forEach(function (q, i) {
+      var pick = clean(state.recitePicked[qidOf(q)]).toUpperCase();
+      if (!pick) return;
+      items.push({ qkey: q.qkey ? String(q.qkey) : '', num: q.num !== undefined ? String(q.num) : String(i + 1), pick: pick });
+    });
+    if (!items.length) return null;
+    return { k: CARD_KIND, v: 1, title: clean(document.title).slice(0, 80), total: state.bank.length, t: Date.now(), items: items };
+  }
+  function exportAnswerCard() {
+    var card = buildAnswerCard();
+    if (!card) { toast('还没有背题作答可导出'); return; }
+    var text = JSON.stringify(card, null, 1);
+    var d = new Date();
+    function pad(n) { return n < 10 ? '0' + n : String(n); }
+    var name = '答题卡-' + (card.title ? card.title.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) + '-' : '') +
+      d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
+    var saved = false;
+    try {
+      var blob = new Blob([text], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = name; a.style.display = 'none';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); URL.revokeObjectURL(url); }, 1500);
+      saved = true;
+    } catch (e) {}
+    var msg = '已导出答题卡（' + card.items.length + ' 题）' + (saved ? '：已下载 JSON 文件' : '');
+    var done = function (copied) { toast(msg + (copied ? '，已复制到剪贴板' : '')); };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      } else done(false);
+    } catch (e) { done(false); }
+  }
+  function importAnswerCard(text) {
+    var d = null;
+    try { d = JSON.parse(String(text || '').trim()); } catch (e) { return { ok: false, why: 'format' }; }
+    if (!d || d.k !== CARD_KIND || !Array.isArray(d.items)) return { ok: false, why: 'format' };
+    var byKey = {}, byNum = {}, bankHasKeys = false;
+    state.bank.forEach(function (q, i) {
+      if (q.qkey) { byKey[String(q.qkey)] = i; bankHasKeys = true; }
+      var n = q.num !== undefined ? String(q.num) : '';
+      if (n) (byNum[n] = byNum[n] || []).push(i);
+    });
+    var cardKeys = 0, keyHits = 0;
+    d.items.forEach(function (it) {
+      if (it && it.qkey) { cardKeys++; if (byKey[String(it.qkey)] !== undefined) keyHits++; }
+    });
+    /* 答题卡带题目标识、当前页也有题目标识但一个都对不上 → 不是同一套题，不能按题号硬套。 */
+    if (cardKeys && bankHasKeys && !keyHits) return { ok: false, why: 'nomatch' };
+    var picks = {}, applied = 0, missing = 0, skipped = 0;
+    d.items.slice(0, 5000).forEach(function (it) {
+      if (!it || typeof it !== 'object') return;
+      var pick = clean(it.pick).toUpperCase();
+      if (!/^[A-Z]{1,2}$/.test(pick)) return;
+      var idx = -1;
+      if (it.qkey && byKey[String(it.qkey)] !== undefined) idx = byKey[String(it.qkey)];
+      else if ((!it.qkey || !bankHasKeys) && it.num !== undefined) {
+        var arr = byNum[String(it.num)];
+        if (arr && arr.length === 1) idx = arr[0];
+      }
+      if (idx < 0) { missing++; return; }
+      var q = state.bank[idx];
+      var keys = (q.options || []).map(function (o) { return clean(o.key).toUpperCase(); }).filter(function (k) { return /^[A-Z]$/.test(k); });
+      if (keys.length && keys.indexOf(pick) < 0) { skipped++; return; }
+      picks[qidOf(q)] = pick;
+      applied++;
+    });
+    if (!applied) return { ok: false, why: 'nomatch', missing: missing, skipped: skipped };
+    state.recitePicked = picks;
+    state.recite = true;
+    saveRecite();
+    render();
+    toast('已导入答题卡：恢复 ' + applied + ' 题作答' + (missing ? '，' + missing + ' 题未匹配' : '') + (skipped ? '，' + skipped + ' 题选项不符已跳过' : ''));
+    return { ok: true, applied: applied, missing: missing };
+  }
+  function pickAnswerCardFile() {
+    var inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.json,application/json,text/plain';
+    inp.style.display = 'none';
+    inp.onchange = function () {
+      var f = inp.files && inp.files[0];
+      if (!f) { if (inp.parentNode) inp.parentNode.removeChild(inp); return; }
+      var rd = new FileReader();
+      rd.onload = function () {
+        var res = importAnswerCard(rd.result);
+        if (!res.ok) toast(res.why === 'nomatch' ? '答题卡与当前这套题不匹配' : '答题卡文件格式无法识别');
+        if (inp.parentNode) inp.parentNode.removeChild(inp);
+      };
+      rd.onerror = function () { toast('答题卡文件读取失败'); if (inp.parentNode) inp.parentNode.removeChild(inp); };
+      rd.readAsText(f);
+    };
+    document.body.appendChild(inp);
+    inp.click();
+  }
+  function requestImportAnswerCard() {
+    /* 先读剪贴板（导出时已同时复制），命中即一键恢复；剪贴板没有或不可读再弹出文件选择。 */
+    function fallback() {
+      toast('剪贴板里没有答题卡，请选择刚才导出的 JSON 文件');
+      pickAnswerCardFile();
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        navigator.clipboard.readText().then(function (txt) {
+          var res = importAnswerCard(txt);
+          if (res.ok) return;
+          if (res.why === 'nomatch') { toast('答题卡与当前这套题不匹配'); return; }
+          fallback();
+        }, fallback);
+        return;
+      }
+    } catch (e) {}
+    fallback();
+  }
+
+  /* 交卷：按本轮背题作答在本地产出成绩单（不改原页、不向站点提交）。 */
+  function showReciteReport() {
+    var old = document.getElementById('pp-report-modal');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    var total = state.bank.length;
+    if (!total) { toast('当前没有题目'); return; }
+    var ok = 0, bad = 0, blank = 0, wrongList = [], secs = [], secMap = {};
+    for (var i = 0; i < total; i++) {
+      var q = state.bank[i];
+      var pick = clean(state.recitePicked[qidOf(q)]);
+      var ans = clean(q.answer);
+      var num = q && q.num !== undefined ? q.num : String(i + 1);
+      var st;
+      if (!pick) {
+        blank++; st = 'blank';
+        wrongList.push({ i: i, num: num, pick: '', ans: ans || '—' });
+      } else if (ans && ans !== '—' && pick === ans) {
+        ok++; st = 'ok';
+      } else {
+        bad++; st = 'bad';
+        wrongList.push({ i: i, num: num, pick: pick, ans: ans || '—' });
+      }
+      var secName = clean(q.section);
+      if (secName) {
+        var g = secMap[secName];
+        if (!g) { g = secMap[secName] = { name: secName, ok: 0, bad: 0, blank: 0, total: 0 }; secs.push(g); }
+        g.total++; g[st]++;
+      }
+    }
+    var score = Math.round((ok / total) * 1000) / 10;
+    var answered = ok + bad;
+    var accAll = Math.round((ok / total) * 1000) / 10;
+    var accDone = answered ? Math.round((ok / answered) * 1000) / 10 : 0;
+
+    var overlay = el('div', 'pp-modal');
+    overlay.id = 'pp-report-modal';
+    function closeReport() { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); }
+
+    var box = el('div', 'pp-modal-box pp-report-box');
+    var head = el('div', 'pp-modal-head');
+    head.appendChild(el('b', '', '成绩单'));
+    var closeBtn = el('button', '', '关闭');
+    closeBtn.onclick = closeReport;
+    head.appendChild(closeBtn);
+    box.appendChild(head);
+
+    var hero = el('div', 'pp-report-hero');
+    var scoreEl = el('div', 'pp-report-score', String(score));
+    scoreEl.appendChild(el('small', '', '/ 100'));
+    hero.appendChild(scoreEl);
+    hero.appendChild(el('div', 'pp-report-note', '等权参考分：答对 ÷ 总题 × 100（每题 1 分，未答按错计）'));
+    box.appendChild(hero);
+
+    var stats = el('div', 'pp-report-stats');
+    [[ok, '答对', 'ok'], [bad, '答错', 'bad'], [blank, '未答', 'blank'], [total, '总题', '']].forEach(function (it) {
+      var cell = el('div', 'pp-report-stat' + (it[2] ? ' ' + it[2] : ''));
+      cell.appendChild(el('b', '', String(it[0])));
+      cell.appendChild(el('span', '', it[1]));
+      stats.appendChild(cell);
+    });
+    box.appendChild(stats);
+    box.appendChild(el('div', 'pp-report-rate', '正确率 ' + accAll + '%（答对/总题）　已答正确率 ' + accDone + '%（答对/' + answered + '）'));
+
+    if (secs.length) {
+      box.appendChild(el('div', 'pp-report-listhead', '各板块正确率'));
+      var secList = el('div', 'pp-report-secs');
+      secs.forEach(function (g) {
+        var pct = g.total ? Math.round((g.ok / g.total) * 1000) / 10 : 0;
+        var row = el('div', 'pp-report-secrow');
+        row.appendChild(el('span', 'pp-report-secname', g.name));
+        var bar = el('span', 'pp-report-secbar');
+        var fill = el('i');
+        fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+        if (pct >= 80) fill.className = 'good'; else if (pct < 60) fill.className = 'low';
+        bar.appendChild(fill);
+        row.appendChild(bar);
+        row.appendChild(el('b', 'pp-report-secpct', pct + '%'));
+        row.appendChild(el('span', 'pp-report-secdet', '答对 ' + g.ok + '/' + g.total + (g.blank ? ' · 未答 ' + g.blank : '')));
+        secList.appendChild(row);
+      });
+      box.appendChild(secList);
+    }
+
+    if (!wrongList.length) {
+      box.appendChild(el('div', 'pp-report-empty', '全部答对，没有错题或未答题。'));
+    } else {
+      box.appendChild(el('div', 'pp-report-listhead', '错题与未答（' + wrongList.length + '）· 点击题目跳转'));
+      var list = el('div', 'pp-report-list');
+      wrongList.forEach(function (it) {
+        var row = el('button', 'pp-report-row');
+        row.appendChild(el('b', '', '第 ' + it.num + ' 题'));
+        var detail = el('span');
+        if (it.pick) {
+          detail.appendChild(el('span', 'pp-report-none', '你选 '));
+          detail.appendChild(el('span', 'pp-report-you', it.pick));
+        } else {
+          detail.appendChild(el('span', 'pp-report-none', '未作答'));
+        }
+        detail.appendChild(el('span', 'pp-report-none', '　正确答案 '));
+        detail.appendChild(el('span', 'pp-report-ans', it.ans));
+        row.appendChild(detail);
+        row.onclick = function () {
+          closeReport();
+          if (state.idx !== it.i) gotoQuestion(it.i); else render();
+        };
+        list.appendChild(row);
+      });
+      box.appendChild(list);
+    }
+    overlay.onclick = function (e) { if (e.target === overlay) closeReport(); };
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+  }
   function answerStatus(q) {
     if (!q) return 'todo';
     var your = clean(q.your), ans = clean(q.answer);
@@ -218,17 +499,19 @@
   function viewQ(q) {
     if (!q || !state.recite) return q;
     var pick = state.recitePicked[qidOf(q)] || '';
-    var judged = !!pick;
     var ans = clean(q.answer);
+    var hasAns = !!ans && ans !== '—';
+    /* 做题页没有答案：导入或作答只显示选中项，不能把选中的选项标成「错」。 */
+    var judged = !!pick && hasAns;
     var v = {};
     Object.keys(q).forEach(function (k) { v[k] = q[k]; });
-    v.your = judged ? pick : '';
+    v.your = pick || '';
     v.judged = judged;
     v.options = (q.options || []).map(function (o) {
       var c = {};
       Object.keys(o).forEach(function (k) { c[k] = o[k]; });
       var key = clean(o.key || c.key);
-      var isAns = judged && ans && ans !== '—' && key === ans;
+      var isAns = judged && key === ans;
       c.correct = isAns;
       c.wrong = judged && key === pick && !isAns;
       return c;
@@ -399,6 +682,7 @@
       '.pp-mat p{text-indent:0!important}',
       '.pp-mat img{max-width:100%!important;height:auto!important;vertical-align:middle}',
       '.pp-mat p > img:only-child{display:block;margin-left:auto;margin-right:auto}',
+      'html.pp-writing-lock,html.pp-writing-lock *{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important;-webkit-user-drag:none!important}',
       '.pp-paper{position:relative}',
       '.pp-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;z-index:5;background:rgba(255,255,0,.045)}',
       '.pp-modal{position:fixed;inset:0;z-index:2147483600;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center}',
@@ -455,6 +739,34 @@
       '.pp-toast{background:rgba(20,25,40,.74);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.2);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.25)}',
       '.pp-modal.aa{background:transparent!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}',
       '.pp-modal-box.aa{width:max-content;max-width:92vw;min-width:230px;padding:14px 18px}',
+      '.pp-report-box{width:min(640px,92vw);max-height:84vh;overflow:auto;padding:16px 20px}',
+      '.pp-report-hero{text-align:center;padding:4px 0 8px}',
+      '.pp-report-score{font-size:44px;font-weight:800;color:#1677ff;line-height:1.05}',
+      '.pp-report-score small{font-size:15px;font-weight:600;color:#8a94a6;margin-left:4px}',
+      '.pp-report-note{font-size:12px;color:#8a94a6;margin-top:4px}',
+      '.pp-report-stats{display:flex;gap:8px;margin:10px 0}',
+      '.pp-report-stat{flex:1 1 0;text-align:center;padding:8px 4px;border-radius:10px;background:#f6f8fb;border:1px solid #e9eef5}',
+      '.pp-report-stat b{display:block;font-size:20px;line-height:1.25}',
+      '.pp-report-stat span{font-size:12px;color:#7a8595}',
+      '.pp-report-stat.ok b{color:#0a8f3c}.pp-report-stat.bad b{color:#d93025}.pp-report-stat.blank b{color:#8a94a6}',
+      '.pp-report-rate{font-size:13px;color:#5c6775;margin:4px 0 2px;text-align:center}',
+      '.pp-report-secs{display:flex;flex-direction:column;gap:6px;margin:2px 0 2px}',
+      '.pp-report-secrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#263142}',
+      '.pp-report-secname{flex:0 0 96px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.pp-report-secbar{flex:1 1 80px;min-width:60px;height:9px;border-radius:99px;background:#e9eef5;overflow:hidden}',
+      '.pp-report-secbar i{display:block;height:100%;border-radius:99px;background:#1677ff}',
+      '.pp-report-secbar i.good{background:#0a8f3c}.pp-report-secbar i.low{background:#d93025}',
+      '.pp-report-secpct{flex:0 0 52px;text-align:right;color:#1677ff;font-weight:700}',
+      '.pp-report-secdet{flex:0 0 auto;color:#7a8595;font-size:12px;white-space:nowrap}',
+      '.pp-report-listhead{font-size:13px;color:#5c6775;margin:12px 0 6px;font-weight:600}',
+      '.pp-report-list{display:flex;flex-direction:column;gap:6px}',
+      '.pp-report-row{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:8px 12px;border:1px solid #e6ebf2;border-radius:9px;background:#fff;cursor:pointer;font-size:13.5px;color:#263142}',
+      '.pp-report-row:hover{background:#f4f8ff;border-color:#bcd2ff}',
+      '.pp-report-row b{color:#1677ff;flex:0 0 auto}',
+      '.pp-report-row .pp-report-you{color:#d93025;font-weight:700}',
+      '.pp-report-row .pp-report-ans{color:#0a8f3c;font-weight:700}',
+      '.pp-report-row .pp-report-none{color:#8a94a6}',
+      '.pp-report-empty{padding:14px;text-align:center;color:#0a8f3c;font-size:13.5px;background:#f1faf3;border-radius:10px}',
       '#pp-open{position:fixed;right:18px;bottom:18px;z-index:2147483400;display:inline-flex;align-items:center;gap:8px;padding:5px 8px 5px 15px;border-radius:999px;background:#fff;box-shadow:0 3px 14px rgba(31,45,80,.16);isolation:isolate}',
       '#pp-open::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:2px;background:linear-gradient(100deg,#3b6dff 0%,#7d5cff 38%,#e056c8 70%,#ff7a59 100%);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;z-index:-1}',
       '#pp-open .pp-brand-btn{position:relative;z-index:1;padding:0;border:0;background:none;color:#111827;font-size:15px;font-weight:800;letter-spacing:.2px;cursor:pointer;white-space:nowrap}',
@@ -484,6 +796,28 @@
       '#pp-plugins button{border:1px solid #d5dae1;background:#fff;border-radius:6px;padding:4px 9px;cursor:pointer;font-size:12px}',
       '#pp-plugins .pp-empty{color:#6b7280}'
     ].join('');
+    s.textContent+=`
+#pp-page .pp-title{font:750 16px system-ui;color:#24447c;margin-right:5px}
+#pp-page .pp-top>button{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:32px;padding:4px 10px;font-size:13px}
+#pp-page .pp-top>button.pp-arrow{font:22px/1 system-ui;width:32px}
+#pp-page .pp-top button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round}
+#pp-page .pp-modal-box.aa{width:358px;max-width:95vw;max-height:94vh;overflow:auto;padding:0 20px 14px;background:#fffffff5;border-radius:18px;font:14px/1.4 system-ui;scrollbar-width:thin}
+#pp-page .aa .pp-modal-head{position:sticky;top:0;z-index:4;background:#fff;padding:12px 0 8px;justify-content:space-between;margin:0}
+#pp-page .aa .pp-modal-head b{font-size:17px}
+#pp-page .aa .pp-modal-head button{font-size:21px;padding:0;width:29px;height:29px;background:#edf2f8;border-radius:50%}
+#pp-page .pp-section{color:#61748c;font-size:12px;font-weight:600;padding:13px 0 5px}
+#pp-page .aa .pp-eq,#pp-page .pp-action{display:flex;align-items:center;gap:5px;min-height:39px;padding:4px 0;border:0;border-bottom:1px solid #edf0f5}
+#pp-page .aa .pp-eq b{white-space:normal;min-width:0;font:500 14px system-ui;color:#243148;margin:0 auto 0 0}
+#pp-page .aa .pp-step{display:inline-flex;justify-content:space-between;width:118px}
+#pp-page .aa .pp-colsbtn{font:500 13px system-ui;padding:5px 9px;color:#2858a8}
+#pp-page .aa .pp-switch{flex-shrink:0;padding:3px;width:42px;height:24px;border:0;border-radius:24px;background:#c4cbd6;cursor:pointer;display:flex}
+#pp-page .pp-switch:before{content:"";width:18px;height:18px;background:white;border-radius:50%;box-shadow:0 1px 4px #1233}
+#pp-page .aa .pp-switch[aria-checked=true]{background:#3478f6;justify-content:flex-end}
+#pp-page .pp-action,#pp-page .pp-reset{width:100%;justify-content:space-between;color:#243148;background:none;cursor:pointer;font:500 14px system-ui}
+#pp-page .pp-action span{color:#607693;font-size:13px}
+#pp-page .pp-reset{color:#305fbd;background:#eef4ff;border:none;border-radius:10px;margin-top:12px;padding:10px}
+#pp-page .pp-action:hover{background:#f4f7fe}
+`;
     (document.head || document.documentElement).appendChild(s);
   }
 
@@ -509,6 +843,11 @@
     canvas.height = Math.max(1, Math.round(r.height * dpr));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, r.width, r.height);
+    if (canvas._ppOrigin) {
+      var origin = inkRect(canvas);
+      ctx.translate(origin.left-r.left,origin.top-r.top);
+      r = origin;
+    }
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     var all = list || [];
     all.forEach(function (st) {
@@ -581,8 +920,8 @@
     persistStrokes(); refreshCanvas(); syncUndoRedo();
   }
   function makeStroke(cv, e) {
-    var r = cv.getBoundingClientRect();
-    var st = [];
+    var r = inkRect(cv);
+    var st = {};
     st.pts = [{ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }];
     st.color = state.draft.color;
     st.w = state.draft.erasing ? eraserPx() : brushPx();
@@ -590,15 +929,57 @@
     return st;
   }
   function pushPoint(cv, st, e) {
-    var r = cv.getBoundingClientRect();
+    var r = inkRect(cv);
     st.pts.push({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+  }
+  // 手掌应当被书写逻辑忽略，但不能交给浏览器做长按选字。
+  var inkObserver = null;
+  function clearInkSelection() {
+    if (!document.documentElement.classList.contains('pp-writing-lock')) return;
+    var sel = window.getSelection();
+    if (sel && !sel.isCollapsed) sel.removeAllRanges();
+  }
+  function cancelInkDefault(event) {
+    if (event.cancelable) event.preventDefault();
+  }
+  function setInkLock(active) {
+    if (inkObserver) { inkObserver.disconnect(); inkObserver = null; }
+    document.documentElement.classList.toggle('pp-writing-lock', active);
+    var listen = active ? 'addEventListener' : 'removeEventListener';
+    ['selectstart','contextmenu','dragstart','copy'].forEach(function(name) {
+      document[listen](name, cancelInkDefault, true);
+    });
+    document[listen]('selectionchange', clearInkSelection, true);
+    clearInkSelection();
+  }
+  function protectInk(area, canvas) {
+    canvas.addEventListener('touchstart', cancelInkDefault, {capture:true, passive:false});
+    canvas.addEventListener('pointerdown', function (e) {
+      clearInkSelection();
+      cancelInkDefault(e);
+    }, true);
+  }
+  // 仍以题文区域作为坐标系，留白区允许写入负坐标或大于 1 的坐标。
+  function inkRect(cv) {
+    return (cv._ppOrigin || cv).getBoundingClientRect();
   }
   function mountDraft() {
     if (!state.draft.on) return;
     Array.prototype.slice.call(document.querySelectorAll('#' + PAGE_ID + ' .pp-paper')).forEach(function (host) {
       if (host.querySelector('canvas.pp-canvas')) return;
       var cv = el('canvas', 'pp-canvas');
-      host.appendChild(cv);
+      protectInk(host, cv);
+      var card = host.closest('.pp-single,.pp-main') || host;
+      cv._ppOrigin = host;
+      cv.style.borderRadius = 'inherit';
+      card.appendChild(cv);
+      if (window.ResizeObserver) {
+        inkObserver = new ResizeObserver(function () {
+          if (cv.isConnected) redrawFor(cv);
+        });
+        inkObserver.observe(card);
+        inkObserver.observe(host);
+      }
       applyBrushCursor(cv);
       var cur = null, pid = null;
       var end = function (ev) {
@@ -662,6 +1043,9 @@
     var row = el('div', 'pp-bp-row');
     var area = el('div', 'pp-bp-area');
     var cv = el('canvas', 'pp-canvas');
+    var paper = document.querySelector('#pp-page .pp-paper');
+
+    protectInk(area, cv);
     cv.dataset.paper = 'big';
     area.appendChild(cv);
     row.appendChild(area);
@@ -842,7 +1226,7 @@
     if (ring && ring.parentNode) ring.parentNode.removeChild(ring);
   }
   function holdCanvasPoint(cv, x, y) {
-    var r = cv.getBoundingClientRect();
+    var r = inkRect(cv);
     return { x: (x - r.left) / r.width, y: (y - r.top) / r.height };
   }
   function holdEraseStart(e) {
@@ -855,7 +1239,7 @@
     allCanvases().forEach(applyBrushCursor);
     state.holdErase = { pid: e.pointerId, cur: null, cv: null };
     holdRingShow(e.clientX, e.clientY);
-    toast('橡皮已就绪：按住拖过草稿纸擦除，松手恢复写字');
+    toast('橡皮已就绪：按住拖过笔迹擦除，松手恢复写字');
   }
   function holdEraseMove(e) {
     if (!state.holdErase || e.pointerId !== state.holdErase.pid) return;
@@ -1004,6 +1388,7 @@
     state.idx = i;
     state.panel = '';
     state.cardOpen = false;
+    saveRecite();
     if (settings.autoBigPaper) state.bigPaper.open = true;
     render();
   }
@@ -1013,6 +1398,7 @@
     if (state.recite) {
       var rk = q.options[oi].key || String.fromCharCode(65 + oi);
       state.recitePicked[qidOf(q)] = rk;
+      saveRecite();
       refreshQuestionView();
       var ra = clean(q.answer);
       toast('已选择 ' + rk + (ra && ra !== '—' ? (rk === ra ? ' · 回答正确' : ' · 回答错误') : ''));
@@ -1039,6 +1425,17 @@
   }
 
   /* ---------- settings panel ---------- */
+  function scriptCatButton(label, url) {
+    var button = el('button', 'pp-colsbtn', label);
+    button.type = 'button';
+    button.title = '在新标签页打开脚本猫';
+    button.onclick = function (event) {
+      event.stopPropagation();
+      window.open(url, '_blank', 'noopener,noreferrer');
+    };
+    return button;
+  }
+
   function panelContent() {
     var box = el('div');
     if (state.panel === 'aa') {
@@ -1047,13 +1444,12 @@
       function toggleRow(label, on, fn) {
         var row = el('div', 'pp-eq');
         row.appendChild(el('b', '', label));
-        var seg = el('span', 'pp-seg');
-        [['on', '开'], ['off', '关']].forEach(function (v) {
-          var t = el('button', on === (v[0] === 'on') ? 'on' : '', v[1]);
-          t.onclick = function () { if ((v[0] === 'on') !== on) fn(v[0] === 'on'); };
-          seg.appendChild(t);
-        });
-        row.appendChild(seg);
+        var sw=el('button','pp-switch');
+        sw.setAttribute('role','switch');
+        sw.setAttribute('aria-label',label);
+        sw.setAttribute('aria-checked',String(!!on));
+        sw.onclick=function(){ fn(!on); };
+        row.appendChild(sw);
         return row;
       }
       box.append(
@@ -1068,7 +1464,39 @@
         toggleRow('自动切题', state.autoNext, function (on) {
           state.autoNext = on; settings.autoNext = on; saveSettings(); render();
           toast(on ? '已开启自动切题：答完自动进下一题' : '已关闭自动切题');
-        })
+        }),
+        toggleRow('背题本地存档', settings.reciteSave !== false, function (on) {
+          settings.reciteSave = on; saveSettings();
+          if (on) saveRecite();
+          render();
+          toast(on ? '已开启背题本地存档：刷新或重进自动恢复' : '已关闭背题本地存档：不再读写本地存档');
+        }),
+        (function () {
+          var row = el('div', 'pp-eq');
+          row.appendChild(el('b', '', '背题存档'));
+          var cb = el('button', 'pp-colsbtn', '清空存档');
+          cb.title = '清空本套题的背题作答记录，重新开始一轮';
+          cb.onclick = function () {
+            clearReciteSave();
+            render();
+            toast(state.recite ? '背题存档已清空：从第 1 题重新开始' : '本套题的背题存档已清空');
+          };
+          row.appendChild(cb);
+          return row;
+        })(),
+        (function () {
+          var row = el('div', 'pp-eq');
+          row.appendChild(el('b', '', '答题卡'));
+          var exb = el('button', 'pp-colsbtn', '导出');
+          exb.title = '把本轮背题选答导出为答题卡 JSON（下载文件并复制到剪贴板）';
+          exb.onclick = exportAnswerCard;
+          var imb = el('button', 'pp-colsbtn', '导入');
+          imb.title = '从剪贴板或导出的 JSON 文件恢复作答（同一套题）';
+          imb.style.marginLeft = '6px';
+          imb.onclick = requestImportAnswerCard;
+          row.appendChild(exb); row.appendChild(imb);
+          return row;
+        })()
       );
       function mk(label, key, min, max, delta, fmt, obj) {
         var store = obj || state.layout;
@@ -1096,13 +1524,11 @@
       );
       var c = el('div', 'pp-eq');
       c.appendChild(el('b', '', '选项列数'));
-      var cb = el('button', 'pp-colsbtn', state.layout.cols);
-      cb.onclick = function () {
-        var seq = ['auto', '1', '2', '4'];
-        state.layout.cols = seq[(seq.indexOf(state.layout.cols) + 1) % seq.length];
-        settings.cols = state.layout.cols; saveSettings(); render();
-        toast('选项列数已设为 ' + state.layout.cols);
-      };
+      var cb=el('select','pp-colsbtn');
+      cb.setAttribute('aria-label','选项列数');
+      ['auto','1','2','4'].forEach(function(k){cb.add(new Option(k==='auto'?'自动':k+' 列',k));});
+      cb.value=state.layout.cols;
+      cb.onchange=function(){settings.cols=state.layout.cols=cb.value; saveSettings();render();};
       c.appendChild(cb); box.appendChild(c);
       function alignRow(label, key) {
         var row = el('div', 'pp-eq');
@@ -1116,15 +1542,15 @@
         row.appendChild(seg); box.appendChild(row);
       }
       alignRow('顶栏对齐', 'topAlign');
-      alignRow('工具条对齐', 'toolsAlign');
-      box.appendChild(toggleRow('默认打开“给我一张草稿纸”', !!settings.autoBigPaper, function (on) {
+      alignRow('工具栏对齐', 'toolsAlign');
+      box.appendChild(toggleRow('默认打开「给我一张草稿纸」', !!settings.autoBigPaper, function (on) {
         settings.autoBigPaper = on; saveSettings();
         state.bigPaper.open = on;
         render();
         toast(on ? '已开启：每道题自动打开草稿纸' : '已关闭：不再自动打开草稿纸');
       }));
       var pr = el('div', 'pp-eq');
-      pr.appendChild(el('b', '', '“给我一张草稿纸”大小'));
+      pr.appendChild(el('b', '', '「给我一张草稿纸」大小'));
       var rz = el('button', 'pp-colsbtn', state.bigPaper.resizing ? '完成调整' : '调整大小');
       rz.onclick = function () {
         state.bigPaper.resizing = !state.bigPaper.resizing;
@@ -1157,10 +1583,38 @@
       }
       box.appendChild(pr);
       var pg = el('div', 'pp-eq');
-      pg.appendChild(el('b', '', '适配器'));
-      var pb = el('button', 'pp-colsbtn', '管理');
-      pb.onclick = function () { state.panel = ''; render(); togglePluginPanel(); };
-      pg.appendChild(pb); box.appendChild(pg);
+      function link(b,mark){
+        b.className='pp-action';
+        b.appendChild(el('span','',mark)); box.appendChild(b);
+      }
+      var rows=Array.from(box.children);
+      function group(title,names){
+        box.appendChild(el('div','pp-section',title));
+        names.forEach(function(name){
+          var row=rows.find(function(r){return r.firstElementChild.textContent===name;});
+          if(row) box.appendChild(row);
+        });
+      }
+      group('阅读与显示',['一屏显示','字号','行高','选项列数']);
+      group('答题偏好',['自动切题','背题本地存档','背题存档','答题卡']);
+      group('手写与草稿',['防误触','橡皮擦半径','默认打开「给我一张草稿纸」','「给我一张草稿纸」大小']);
+      group('界面布局',['顶栏对齐','工具栏对齐']);
+      group('插件与框架',[]);
+      var manage=el('button','','插件管理');
+      manage.onclick=function(){state.panel='';render();togglePluginPanel();};
+      link(manage,'›');
+      link(scriptCatButton('插件市场','https://scriptcat.org/zh-CN/search?keyword=PaperPage'),'↗');
+      link(scriptCatButton('更新 PaperPage 框架','https://scriptcat.org/zh-CN/script-show-page/9616'),'↗');
+      var reset=el('button','pp-reset','恢复默认设置');
+      reset.onclick=function(){
+        if(!confirm('恢复显示、答题和书写设置？保留笔迹、答题记录和插件。'))return;
+        settings=Object.assign({},DEFAULT_SETTINGS);
+        Object.keys(state.layout).forEach(function(k){if(k in settings)state.layout[k]=settings[k];});
+        state.draft.hand=false;state.draft.eraserSize=settings.eraserSize;
+        state.oneScreen=true;state.autoNext=false;state.bigPaper.open=false;state.bigPaper.resizing=false;
+        saveSettings();render();
+      };
+      box.appendChild(reset);
       return box;
     }
     return box;
@@ -1349,6 +1803,7 @@
   /* ---------- render ---------- */
   function render() {
     var old = document.getElementById(PAGE_ID);
+    var savedY=old && old.querySelector('.pp-modal-box.aa');savedY=savedY?savedY.scrollTop:0;
     if (old && old.parentNode) old.parentNode.removeChild(old);
     var oldLf = document.getElementById(LBOX_FLOAT_ID);
     if (oldLf && oldLf.parentNode) oldLf.parentNode.removeChild(oldLf);
@@ -1367,17 +1822,18 @@
     if (state.oneScreen && hasMat) page.classList.add('onescreen');
 
     var top = el('div', 'pp-top a-' + state.layout.topAlign);
-    top.appendChild(el('span', 'pp-title', pageLabel() + ' · ' + state.bank.length + ' 题'));
-    var prev = el('button', '', '← 上一题');
-    prev.onclick = function () { gotoQuestion(state.idx - 1); };
-    var next = el('button', '', '下一题 →');
-    next.onclick = function () { gotoQuestion(state.idx + 1); };
-    top.append(prev, el('span', '', (state.idx + 1) + ' / ' + state.bank.length), next);
-    top.appendChild(el('span', 'pp-sep'));
-    var cb = el('button', state.cardOpen ? 'on' : '', '答题卡 ' + (state.cardOpen ? '▴' : '▾'));
-    cb.onclick = function () { state.cardOpen = !state.cardOpen; render(); };
-    top.appendChild(cb);
-    var cbp = el('button', state.bigPaper.open ? 'on' : '', '给我一张草稿纸');
+    top.appendChild(el('span','pp-title','PaperPage'));
+    var prev=el('button','pp-arrow','‹'), next=el('button','pp-arrow','›');
+    prev.title='上一题';next.title='下一题';
+    prev.onclick=function(){gotoQuestion(state.idx-1);};
+    next.onclick=function(){gotoQuestion(state.idx+1);};
+    var cb=el('button',state.cardOpen?'on':'',(state.bank.length?state.idx+1:0)+' / '+state.bank.length+(state.cardOpen?' ▴':' ▾'));
+    cb.title='答题卡';cb.setAttribute('aria-expanded',String(state.cardOpen));
+    cb.onclick=function(){state.cardOpen=!state.cardOpen;render();};
+    prev.disabled=next.disabled=cb.disabled=!state.bank.length;
+    top.append(prev,cb,next,el('span','pp-sep'));
+    var cbp=el('button',state.bigPaper.open?'on':'','给我一张草稿纸');
+    cbp.title='给我一张草稿纸';
     cbp.onclick = function () {
       state.bigPaper.open = !state.bigPaper.open;
       render();
@@ -1389,11 +1845,17 @@
     rec.title = state.recite ? '关闭背题模式：恢复显示答案与解析' : '开启背题模式：隐藏答案与解析，重做后判分';
     rec.onclick = function () {
       state.recite = !state.recite;
-      state.recitePicked = {};
+      saveRecite();
       render();
       toast(state.recite ? '背题模式已开启：答案与解析已隐藏，选完答案自动判分并展示' : '背题模式已关闭：恢复显示答案与解析');
     };
     top.appendChild(rec);
+    if (state.recite) {
+      var submitBtn = el('button', '', '交卷');
+      submitBtn.title = '按本轮背题作答出成绩单';
+      submitBtn.onclick = function () { showReciteReport(); };
+      top.appendChild(submitBtn);
+    }
     if (state.bigPaper.open) {
       var opVal = loadBigOpacity();
       var opBox = el('label', 'pp-bigop');
@@ -1441,7 +1903,7 @@
     top.appendChild(el('span', 'pp-sp'));
     var plug = el('button', '', '插件');
     plug.onclick = function () { state.panel = ''; render(); togglePluginPanel(); };
-    top.appendChild(plug);
+    plug.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 0 1 6 0h5v6a3 3 0 1 1 0 6v5h-6a3 3 0 1 0-6 0H3v-6a3 3 0 1 0 0-6z"/></svg>');top.appendChild(plug);
     var aa = el('button', state.panel === 'aa' ? 'on' : '', '设置');
     aa.onclick = function () {
       state.panel = state.panel === 'aa' ? '' : 'aa';
@@ -1453,7 +1915,7 @@
       }
       render();
     };
-    top.appendChild(aa);
+    aa.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M9 4l1-2h4l1 2 3 2 2 .2 2 4-2 2 2 2-2 4-2 .2-3 2-1 2h-4l-1-2-3-2-2-.2-2-4 2-2-2-2 2-4 2-.2z"/></svg>');top.appendChild(aa);
     var ex = el('button', 'err', '退出'); ex.onclick = close; top.appendChild(ex);
     page.appendChild(top);
 
@@ -1510,8 +1972,8 @@
     var rd = iconBtn('redo', '反撤', function () { withDraft(redo); });
     un.disabled = !actStrokes().length; rd.disabled = !actRedo().length;
     tools.append(un, rd);
-    var er = iconBtn('eraser', '橡皮：按住拖过草稿纸擦除，松手恢复写字', function () {
-      toast('橡皮已就绪：按住拖过草稿纸擦除，松手恢复写字');
+    var er = iconBtn('eraser', '橡皮：按住拖过笔迹擦除，松手恢复写字', function () {
+      toast('橡皮已就绪：按住拖过笔迹擦除，松手恢复写字');
     });
     er.style.touchAction = 'none';
     er.addEventListener('pointerdown', holdEraseStart);
@@ -1519,9 +1981,9 @@
     tools.appendChild(er);
     tools.appendChild(iconBtn('trash', '清空', function () { withDraft(clearDraft); toast('已清空'); }));
     tools.appendChild(el('span', 'pp-sep'));
-    var ds = el('button', '', state.draft.on ? '草稿开' : '草稿关');
-    ds.title = state.draft.on ? '关闭草稿' : '打开草稿';
-    ds.onclick = function () { state.draft.on = !state.draft.on; render(); toast(state.draft.on ? '草稿已开启' : '草稿已关闭'); };
+    var ds = el('button', '', state.draft.on ? '题面书写 开' : '题面书写 关');
+    ds.title = state.draft.on ? '关闭题面书写' : '打开题面书写';
+    ds.onclick = function () { state.draft.on = !state.draft.on; render(); toast(state.draft.on ? '题面书写已开启' : '题面书写已关闭'); };
     tools.appendChild(ds);
     page.appendChild(tools);
 
@@ -1628,7 +2090,7 @@
       var box = el('div', 'pp-modal-box aa');
       var head = el('div', 'pp-modal-head');
       head.appendChild(el('b', '', '设置'));
-      var x = el('button', '', '关闭');
+      var x = el('button', '', '×'); x.title='关闭';
       x.onclick = function () { state.panel = ''; render(); };
       head.appendChild(x); box.appendChild(head);
       box.appendChild(panelContent());
@@ -1654,16 +2116,19 @@
 
     var reveal = document.getElementById(REVEAL_ID) || document.body;
     reveal.appendChild(page);
+    if(savedY && page.querySelector('.pp-modal-box.aa'))page.querySelector('.pp-modal-box.aa').scrollTop=savedY;
     var lbox = page.querySelector('.pp-lbox');
     if (lbox) restoreLbox(lbox);
+    setInkLock(!!(state.draft.on || state.bigPaper.open || state.bigPaper.resizing));
     mountDraft();
     mountBigPaper();
+    clearInkSelection();
     startTimer();
     fitQuestion();
     mountScrollBars();
   }
   function withDraft(fn) {
-    if (!state.draft.on) { state.draft.on = true; toast('草稿已开启'); }
+    if (!state.draft.on) { state.draft.on = true; toast('题面书写已开启'); }
     fn(); render();
   }
 
@@ -1725,6 +2190,10 @@
     if (!pluginList) return;
     pluginList.textContent = '';
     var h = el('h4', '', '适配器');
+    h.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px';
+    var market = scriptCatButton('插件市场', 'https://scriptcat.org/zh-CN/search?keyword=PaperPage');
+    market.style.cssText = 'color:#2463ce;border-color:#bfd5ff;background:#eff5ff;white-space:nowrap';
+    h.appendChild(market);
     pluginList.appendChild(h);
     if (!adapters.length) {
       pluginList.appendChild(el('div', 'pp-empty', '未检测到适配器。请先安装适配器脚本，然后刷新本页。'));
@@ -1807,6 +2276,13 @@
     });
     state.bank = out;
     if (state.index >= state.bank.length) state.index = 0;
+    var sig = reciteSig();
+    if (sig && sig !== reciteBankSig) {
+      reciteBankSig = sig;
+      state.recite = false;
+      state.recitePicked = {};
+      loadRecite(sig);
+    }
   }
   function reloadContent() {
     var keep = state.bank[state.idx] ? qidOf(state.bank[state.idx]) : null;
@@ -1943,10 +2419,14 @@
     state.bigPaper.open = !!settings.autoBigPaper;
     injectStyle(); startReveal();
     document.documentElement.classList.add('pp-open-lock');
-    loadBank(); render(); refreshHoles();
+    loadBank();
+    if (settings.reciteSave) loadRecite(reciteSig());
+    render(); refreshHoles();
     toast('专注界面已展开');
   }
   function close() {
+    setInkLock(false);
+    saveRecite();
     if (state.holdErase) holdEraseEnd();
     stopTimer();
     state.open = false; state.panel = ''; state.bigPaper.resizing = false; state.bigPaper.open = false;
