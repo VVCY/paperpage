@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PaperPage
 // @namespace    https://example.invalid/pagepaper
-// @version      1.0.2
+// @version      1.0.3
 // @description  通用网页内容渲染与手写标注工具。只渲染页面已呈现的内容，不读取、不缓存、不上传任何站点数据；手写笔迹仅保存在本机浏览器。个人学习研究用途，非商业；使用者须遵守目标网站协议，风险自负。
 // @author       ycsx
 // @match        *://*/*
@@ -15,7 +15,7 @@
   if (window.__pagePaperLoaded) return;
   window.__pagePaperLoaded = true;
 
-  var VERSION = '1.0.2';
+  var VERSION = '1.0.3';
   var PAGE_ID = 'pp-page';
   var BIGPAPER_ID = 'pp-bigpaper';
   var STYLE_ID = 'pp-style';
@@ -1801,6 +1801,190 @@
   }
 
   /* ---------- render ---------- */
+  /* 小路批注。可选 q.xiaolu = [{title, note, marks:['原文'], links:[['原文','____']], reject:['B']}]
+     仅在判分后读逐题讲解。未判分只使用题面，所有批注渲染为纯文本。 */
+  function mountXiaolu(host, q, judged) {
+    var prior = host.querySelector('.pp-xl');
+    if (prior) prior.remove();
+    var stem = host.querySelector('.pp-stem > span:last-child');
+    var options = host.querySelector('.pp-opts');
+    if (!stem || !options || !options.children.length) return;
+    var text = stem.textContent.trim();
+    var blanks = /[_＿]{2,}|[（(][\s　]*[）)]|□+|…{2,}/g;
+    if (!text.match(blanks) && !/填入|填在|横线|横线上|填空/.test(text) && !Array.isArray(q.xiaolu)) return;
+    var entry = el('button', 'pp-xl', '✎ 小路批注');
+    entry.type = 'button';
+    entry.style.cssText = 'position:relative;z-index:100;pointer-events:auto;display:block;margin:12px 0 4px auto;border:1px solid #bad5c6;border-radius:20px;padding:6px 15px;background:#eff8f2;color:#245e48;font:600 14px/1.5 sans-serif;cursor:pointer';
+    options.after(entry);
+    entry.onclick = function (event) {
+      event.stopPropagation();
+      if (!entry.isConnected || entry.nextElementSibling?.shadowRoot?.querySelector('dialog')) return;
+      var items = Array.from(options.children, function (o) {
+        return {key:o.querySelector('.pp-key').textContent.replace(/\.$/,''), word:o.querySelector('.pp-ov').textContent};
+      });
+      var answer = judged ? clean(q.answer) : '';
+      var canReveal = !!answer && items.some(o => o.key === answer);
+      var notes = [], slots = text.match(blanks) || [];
+      function add(title,note,marks=[],links=[],reject=[]) { notes.push({title,note,marks,links,reject}); }
+      add('定位空格', slots.length ? '共 '+slots.length+' 空。先不看选项，找每个空前后的搭配对象。' : '先确定空格要描述谁，再找前后哪些词限制了它的意思。', slots);
+      var groups = [
+        [/曾经|过去|如今|现在|从前|此前|以往|当下/g,'时间对照','比较前后描述的对象和状态。有变化吗？时间不同，不一定意思相反。'],
+        [/然而|但是|反而|却|相反|而非|并非|不是|而是|尽管/g,'转折与否定','读完整个分句，分清被否定的内容和作者肯定的内容。'],
+        [/之所以|因为|因此|从而|所以|导致|使得|于是/g,'因果关系','把原因和结果分开。空格要解释原因，还是补出结果？'],
+        [/换言之|也就是说|即是|比如|例如|所谓|也就是/g,'解释说明','把后面的解释换成一句简单的话，再试着填回空格。'],
+        [/甚至|更是|不仅|而且|乃至|尤其|既要|也要/g,'程度与并列','看两侧是在同一层面列举，还是后一句比前一句更进一步。']
+      ];
+      groups.forEach(function (g) {
+        var found = [...new Set(text.match(g[0]) || [])];
+        if (found.length) add(g[1], g[2], found);
+      });
+      var demo = text.replace(/\s/g,'').includes('鲜为人知的非物质文化遗产逐渐走进大众视野，曾经') &&
+        text.includes('家喻户晓') && slots.length === 1 && items.map(o=>o.word.trim()).join('/') === '默默无闻/司空见惯/昙花一现/习以为常';
+      if (!demo && slots.length) {
+        var column = 0;
+        for (var hit of text.matchAll(blanks)) {
+          var left = text.slice(0,hit.index).split(/[，。！？；、：]/).pop().slice(-12);
+          var right = text.slice(hit.index+hit[0].length).split(/[，。！？；、：]/)[0].slice(0,12);
+          column++;
+          if (left || right) add('第 '+column+' 空 · 句内搭配','单看“'+left+'＿'+right+'”。先把各项的第 '+column+' 个词放进去，标出搭配不通的选项，再回到整句验证。');
+          if (column>=8) break;
+        }
+      }
+      if (demo) {
+        add('句内约束','如今家喻户晓，结合“逐渐走进大众视野”，过去的知名度怎样？',['家喻户晓'],[['家喻户晓',slots[0]]]);
+        add('回看上文','前面已经写明过去的状态了。试着用自己的话说一遍。',['鲜为人知'],[['鲜为人知',slots[0]]]);
+      }
+      add('代入反推','先想好要表达的意思，再逐空代入。若两个词都顺，想想各自成立时，下文应该接什么。');
+      var hintCount = notes.length;
+      var custom = canReveal && Array.isArray(q.xiaolu) && q.xiaolu.filter(s => s && typeof s.note === 'string' && s.note.trim());
+      if (custom && custom.length) {
+        custom.forEach(s=>add(String(s.title || '逐题批注'),s.note,
+          Array.isArray(s.marks)?s.marks.filter(m=>typeof m==='string' && m):[],
+          Array.isArray(s.links)?s.links.filter(a=>Array.isArray(a)&&a.length===2&&a.every(v=>typeof v==='string'&&v)):[],
+          Array.isArray(s.reject)?s.reject.filter(k=>k!==answer):[]));
+      } else if (canReveal && demo && answer===items[0].key) {
+        add('方向排除','司空见惯说经常看见，习以为常说已经习惯，都没说知道的人少。',[],[],[items[1].key,items[3].key]);
+        add('二选一','短暂出现也可以轰动一时。昙花一现说的是时间短，空格限制的是知名度。',[],[],[items[2].key]);
+      } else if (canReveal) {
+        var ana = host.querySelector('.pp-ana');
+        var explanation = ana ? ana.textContent.trim() : '';
+        if (explanation) {
+          var pieces = explanation.split(/(?<=[。！？；])\s*/).filter(Boolean);
+          var size = Math.ceil(pieces.length/10) || 1;
+          for (var i=0;i<pieces.length;i+=size) {
+            var part=pieces.slice(i,i+size).join('');
+            var quotes=Array.from(part.matchAll(/[“「《"]([^”」》"]{2,32})[”」》"]/g),m=>m[1]).filter(v=>text.includes(v));
+            add('题库原解析',part,quotes,slots.length===1?quotes.filter(v=>v!==slots[0] && text.indexOf(v)===text.lastIndexOf(v)).map(v=>[v,slots[0]]):[]);
+          }
+        }
+      }
+      if (canReveal) add('核对答案','题库答案 '+answer+' · '+items.find(o=>o.key===answer).word+'。代回原句，逐空检查搭配和语义。');
+      var shell = document.createElement('div');
+      entry.after(shell);
+      var root = shell.attachShadow({mode:'open'});
+      root.innerHTML = `<style>
+      *{box-sizing:border-box}dialog{padding:0;border:none;background:#fffef9;color:#24362f;border-radius:19px;width:min(740px,96vw);max-width:96vw;max-height:92vh;max-height:92dvh;font:15px/1.65 system-ui,sans-serif;box-shadow:0 24px 90px #122b2740}
+      dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#142b2a75}
+      header,footer,nav,.bar{display:flex;align-items:center;gap:7px}header,footer{padding:13px 18px;justify-content:space-between;background:white}header{border-bottom:1px solid #edf0ea}footer{border-top:1px solid #e4e9e4;flex-wrap:wrap}
+      button{font:inherit;border:0;background:#eef3ee;border-radius:9px;color:#2e5846;cursor:pointer;padding:7px 12px}button:disabled{opacity:.42;cursor:default}button[aria-pressed=true],.next{background:#215944;color:white}
+      main{overflow:auto;overscroll-behavior:contain;padding:16px 22px;min-height:0}nav button{font-size:14px;flex:1;padding:7px 2px}
+      article{position:relative;font:19px/2.45 "Songti SC",serif;white-space:pre-wrap;overflow-wrap:anywhere;margin:16px 0}svg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+      path{stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;animation:pen .55s ease} @keyframes pen{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+      section{border-top:1px dashed #dbdfd9;padding:8px 0}section div{display:flex;gap:14px;padding:6px;font:18px/1.65 serif;overflow-wrap:anywhere}section b{font:16px/1.8 Georgia;border:1px solid #ddd;border-radius:50%;width:30px;height:30px;flex:none;text-align:center}
+      .bad{color:#898d88;text-decoration:line-through #ce5447 2px}.good{background:#e5f4e9;color:#19734c;border-radius:8px}.good b{border:2px solid;transform:rotate(-8deg)}
+      aside{background:#eff5ef;border-radius:12px;padding:14px;color:#264f40;overflow-wrap:anywhere}p{margin:5px 0}small{color:#647b71;font-size:12px}details{margin-top:8px}summary{cursor:pointer}progress{width:100%;height:6px;accent-color:#24634e}.next{flex:1}
+      @media(max-width:500px){main{padding:12px}header,footer{padding:10px}button{font-size:14px;padding:7px 9px}article{font-size:17px}}@media(prefers-reduced-motion:reduce){path{animation:none}}
+      </style><dialog aria-label="小路批注"><header><b>✎ 小路批注</b><small></small><button aria-label="关闭">✕</button></header>
+      <main><nav><button>逐步讲解</button><button>完整批注</button><button>启发模式</button></nav><article></article><section></section><aside aria-live="polite"></aside></main>
+      <footer><progress></progress><button>上一步</button><button>▶ 自动</button><button class="next">下一步 →</button></footer></dialog>`;
+      var get = s=>root.querySelector(s), dialog=get('dialog'), paper=get('article'), box=get('aside');
+      var txt = document.createTextNode(text);
+      paper.append(txt);
+      var ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg');
+      paper.append(svg);
+      var rows=items.map(function (o) {
+        var r=el('div'); r.append(el('b','',o.key),el('span','',o.word)); get('section').append(r);return r;
+      });
+      var [prev,auto,next]=root.querySelectorAll('footer button');
+      var mode=canReveal?0:2, step=0, timer, active=[];
+      var tabs=root.querySelectorAll('nav button');
+      get('small').textContent=canReveal ? (custom.length||demo?'逐题讲解':'线索标记 · 题库复盘'):'仅提示 · 判分后解锁';
+      function ink(d,color,width=2) {
+        var p=document.createElementNS(ns,'path');
+        for(var [k,v] of Object.entries({d,stroke:color,'stroke-width':width,fill:'none',pathLength:1}))p.setAttribute(k,v);
+        svg.append(p);
+      }
+      function paint() {
+        svg.replaceChildren();
+        var base=paper.getBoundingClientRect();
+        function rects(str) {
+          var result=[], a=0, range=document.createRange();
+          while(str && (a=text.indexOf(str,a))!==-1 && result.length<40) {
+            range.setStart(txt,a);range.setEnd(txt,a+str.length);
+            for(var r of range.getClientRects()) result.push({x:r.left-base.left,y:r.top-base.top,w:r.width,h:r.height});
+            a+=str.length;
+          }
+          return result;
+        }
+        var seen=new Set();
+        active.forEach(function (s) {
+          s.marks.forEach(function (m) {
+            if(seen.has(m))return;
+            seen.add(m);
+            rects(m).forEach(({x,y,w,h})=>{
+              if(slots.includes(m)) ink('M'+x+' '+(y+h+1)+'h'+w,'#307dc3');
+              else if(s.links.length || s.title==='题库原解析') ink('M'+(x-3)+' '+(y+h/2)+'a'+(w/2+3)+' '+(h/2+4)+' -2 1 0 '+(w+6)+' 0a'+(w/2+3)+' '+(h/2+4)+' -2 1 0 -'+(w+6)+' 0','#cb5144');
+              else ink('M'+x+' '+(y+h*.72)+'l'+w+' -1','#ffcd3277',h*.58);
+            });
+          });
+          s.links.forEach(function ([a,b]) {
+            var u=rects(a)[0],v=rects(b)[0];if(!u||!v)return;
+            var x=u.x+u.w/2,X=v.x+v.w/2,y=u.y+u.h+4,Y=v.y+v.h+4;
+            if(Math.abs(x-X)<2&&Math.abs(y-Y)<2)return;
+            var side=x>X?-1:1, edge=side>0?base.width+6:-6;
+            var curve=Math.abs(y-Y)<5?' Q'+((x+X)/2)+' '+(y+16)+' '+X+' '+Y:
+              ' L'+edge+' '+(y+4)+' L'+edge+' '+(Y+4)+' L'+X+' '+Y;
+            ink('M'+x+' '+y+curve,'#377bc0');
+            var dir=Math.abs(y-Y)<5?-side:side;
+            ink('M'+(X+dir*7)+' '+(Y-2)+'L'+X+' '+Y+'l'+(dir*5)+' 5','#377bc0');
+          });
+        });
+      }
+      function stop(){clearInterval(timer);timer=null;auto.textContent='▶ 自动';}
+      function count(){return mode===2?hintCount:notes.length;}
+      function show(){
+        var last=step===count()-1;
+        active=notes.slice(0,step+1);
+        tabs.forEach((b,i)=>{b.disabled=!canReveal&&i===1;b.setAttribute('aria-pressed',String(mode===i));});
+        rows.forEach((r,i)=>{
+          var k=items[i].key;
+          r.className=mode!==2&&canReveal&&last?(k===answer?'good':'bad'):active.some(s=>s.reject.includes(k))?'bad':'';
+        });
+        box.replaceChildren();
+        (mode===1?active:[notes[step]]).forEach((s,i)=>{
+          box.append(el('strong','',(mode===1?i+1:step+1)+' / '+count()+'　'+s.title),el('p','',s.note));
+        });
+        if(!canReveal)box.append(el('small','','返回题面作答。只有题库给出判分和答案后，才会显示答案。'));
+        get('progress').max=count();get('progress').value=step+1;
+        prev.disabled=!step; next.textContent=last?'重新演示':'下一步 →';
+        if(last)stop();
+        paint();
+      }
+      tabs.forEach((b,i)=>b.onclick=()=>{stop();mode=i;step=i===1?count()-1:0;get('main').scrollTop=0;show();});
+      function manual(delta){stop();if(mode===1)mode=0;step=(step+delta+count())%count();show();}
+      prev.onclick=()=>manual(-1);next.onclick=()=>manual(1);
+      auto.onclick=()=>{if(timer)return stop();if(step===count()-1)manual(1);auto.textContent='Ⅱ 暂停';timer=setInterval(()=>{if(!shell.isConnected)return stop();step++;show();},3600);};
+      var resize=new ResizeObserver(paint);
+      var watch=new MutationObserver(()=>{if(!entry.isConnected||!shell.isConnected)dispose();});
+      function dispose(){stop();resize.disconnect();watch.disconnect();shell.remove();}
+      dialog.onclose=dispose;
+      get('header button').onclick=()=>dialog.close();
+      dialog.addEventListener('click',e=>e.stopPropagation());
+      watch.observe(document.body,{subtree:true,childList:true});
+      dialog.showModal();resize.observe(paper);show();
+    };
+  }
+
   function render() {
     var old = document.getElementById(PAGE_ID);
     var savedY=old && old.querySelector('.pp-modal-box.aa');savedY=savedY?savedY.scrollTop:0;
@@ -2079,6 +2263,7 @@
         ana.innerHTML = rich(q.analysisHtml, q.analysis || q.explanation || '');
         ansHost.appendChild(ana);
       }
+      mountXiaolu(qcol || main, q, judged);
       if (qcol) { paper.appendChild(qcol); main.appendChild(paper); }
       wrap.appendChild(main);
     }
@@ -2346,6 +2531,7 @@
       }
     }
 
+    if (main) mountXiaolu(main, q, isJudged);
     /* 3) 题号组 / 答题卡：就地更新所有题的状态与当前题高亮，不重建按钮、不重绑事件 */
     [page.querySelector('.pp-qgrp'), page.querySelector('.pp-card')].forEach(function (box) {
       if (!box) return;
